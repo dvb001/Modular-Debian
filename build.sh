@@ -433,18 +433,18 @@ make_uefi_boot() {
     rm -rf /tmp/efi_install
 
     cat << 'EOF' > "$ISO_DIR/boot/grub/grub.cfg"
-set timeout=50
+set timeout=20
 set default=0
-
-menuentry "Start $TARGET_OS $TARGET_VERSION Modular (UEFI)" {
-    search --no-floppy --set=root --file /boot/vmlinuz
-    linux /boot/vmlinuz boot=live components splash
-    initrd /boot/initrd.img
-}
 
 menuentry "Start $TARGET_OS $TARGET_VERSION Modular (persistence) (UEFI)" {
     search --no-floppy --set=root --file /boot/vmlinuz
     linux /boot/vmlinuz boot=live persistence persistence-label=ldata components splash
+    initrd /boot/initrd.img
+}
+
+menuentry "Start $TARGET_OS $TARGET_VERSION Modular (UEFI)" {
+    search --no-floppy --set=root --file /boot/vmlinuz
+    linux /boot/vmlinuz boot=live components splash
     initrd /boot/initrd.img
 }
 EOF
@@ -457,16 +457,17 @@ make_iso_boot() {
     cat <<EOF > "$ISO_DIR/isolinux/isolinux.cfg"
 UI menu.c32
 PROMPT 0
-TIMEOUT 50
+TIMEOUT 200
+
+LABEL system-modular-with-persistence
+    MENU LABEL Start $TARGET_OS $TARGET_VERSION Modular (persistence) 
+    KERNEL /boot/vmlinuz
+    APPEND initrd=/boot/initrd.img boot=live persistence persistence-label=ldata components splash
 
 LABEL system-modular
     MENU LABEL Start $TARGET_OS $TARGET_VERSION Modular
     KERNEL /boot/vmlinuz
     APPEND initrd=/boot/initrd.img boot=live components splash
-LABEL system-modular-with-persistence
-    MENU LABEL Start $TARGET_OS $TARGET_VERSION Modular (persistence) 
-    KERNEL /boot/vmlinuz
-    APPEND initrd=/boot/initrd.img boot=live persistence persistence-label=ldata components splash
 EOF
 }
 
