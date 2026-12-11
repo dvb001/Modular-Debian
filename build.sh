@@ -173,7 +173,7 @@ EOF
         apt-get upgrade -y && \
         apt-get install -y --no-install-recommends \
             $KERNEL_PKG live-boot initramfs-tools \
-            fuse3 ntfs-3g squashfs-tools \
+            fuse3 ntfs-3g squashfs-tools zstd \
             systemd-sysv network-manager sudo && \
         echo 'debian' > /etc/hostname && \
         grep -q '127.0.0.1.*debian' /etc/hosts || echo '127.0.0.1   debian' >> /etc/hosts && \
