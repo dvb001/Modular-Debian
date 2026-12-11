@@ -1,6 +1,6 @@
 # 模块化 Debian & Ubuntu Live ISO 构建脚本
 
-[简体中文](README.md) | [英文](README.en.md)
+[简体中文](README.md) | [English](README.en.md)
 
 一个轻量、灵活的模块化 Live 系统构建工具（基于 `build.sh` 与 `install.sh`），支持生成同时兼容 **UEFI** 和 **传统 BIOS（Legacy）** 启动方式的可引导 ISO 镜像。
 
