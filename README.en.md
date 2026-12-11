@@ -1,6 +1,6 @@
 # Modular Debian & Ubuntu Live ISO Builder
 
-[简体中文](README.md) | [英文](README.en.md)
+[简体中文](README.md) | [English](README.en.md)
 
 A modular build system (build.sh and install.sh) for creating custom, bootable Live ISO images supporting both UEFI and Legacy BIOS boot modes, multiple desktop environments, persistent storage, and automated hardware/network configuration. Designed around Debian Bookworm and Ubuntu Jammy (22.04 LTS), it is built for easy customization, clean layering, and automated release workflows.
 
