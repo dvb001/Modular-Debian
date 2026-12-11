@@ -1,5 +1,7 @@
 # 模块化 Debian & Ubuntu Live ISO 构建脚本
 
+[简体中文](README.md) | [英文](README.en.md)
+
 一个轻量、灵活的模块化 Live 系统构建工具（基于 `build.sh` 与 `install.sh`），支持生成同时兼容 **UEFI** 和 **传统 BIOS（Legacy）** 启动方式的可引导 ISO 镜像。
 
 默认基于 **Debian Bookworm**（也支持切换到 **Ubuntu Jammy** 等版本），内置多桌面环境支持、数据持久化（Persistence）、自动块设备挂载以及硬盘安装功能，适合用于制作定制系统、运维救援盘或便携式工作环境。
