@@ -44,7 +44,8 @@ step_partition_install() {
     fi
 
     # 确保安装了 grub 相关工具
-    apt install -y grub-pc-bin grub2-common rsync >/dev/null 2>&1 || true
+    apt update
+    apt install -y grub-pc-bin grub2-common rsync
 
     MNT_DIR="/mnt/debian-target-part"
     mkdir -p "$MNT_DIR"
