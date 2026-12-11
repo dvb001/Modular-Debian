@@ -1,100 +1,112 @@
-# 模块化 Debian & Ubuntu Live ISO 构建脚本
+# Modular Debian & Ubuntu Live ISO Builder
 
-[简体中文](README.md) | [English](README.en.md)
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-一个轻量、灵活的模块化 Live 系统构建工具（基于 `build.sh` 与 `install.sh`），支持生成同时兼容 **UEFI** 和 **传统 BIOS（Legacy）** 启动方式的可引导 ISO 镜像。
+A modular build system (`build.sh` and `install.sh`) for creating custom, bootable Live ISO images supporting both **UEFI** and **Legacy BIOS** boot modes, multiple desktop environments, optional development toolchains, persistent storage, and automated hardware/network configuration. Designed around **Debian Bookworm** and **Ubuntu Jammy** (`22.04 LTS`), it is built for easy customization, clean layering, and automated release workflows.
 
-默认基于 **Debian Bookworm**（也支持切换到 **Ubuntu Jammy** 等版本），内置多桌面环境支持、数据持久化（Persistence）、自动块设备挂载以及硬盘安装功能，适合用于制作定制系统、运维救援盘或便携式工作环境。
+## Key Features
 
----
+* **Modular Layer Architecture**: Builds cleanly in discrete stages—`prep`, `base`, `xorg`, `gui`, `dev` *(optional)*, and `boot`—allowing you to skip optional layers or customize individual modules without rebuilding everything from scratch:
+  * `001-base.squashfs`: Base system, core kernel, `live-boot`, and default live user (`debian` / password `toor`).
+  * `002-xorg.squashfs`: Xorg display server, LightDM, input method (`fcitx5`), and shared desktop utilities.
+  * `003-gui.squashfs`: Selected desktop environments (`mate`, `xfce`, `lxqt`, `kde`, `lxde`, `cinnamon`).
+  * `004-devtools.squashfs` *(Optional)*: C/C++, Python, Go, Rust toolchains, and kernel headers.
+* **Multi-Distro & Multi-Desktop Support**: Defaults to Debian Bookworm with MATE and XFCE, while supporting `TARGET_VERSION` (such as `jammy` or `noble`) and `GUI_DESKTOPS` selection.
+* **Built-In Persistence**: Supports persistent changes out of the box via a partition labeled `ldata` and `persistence.conf` (`/ union,source=_debian/changes`).
+* **Live Environment Polish**: Pre-configures `NetworkManager` interface management, desktop/applet/GVFS integration, and POSIX-compliant udev block device handling for a smoother live session.
+* **Hard Drive Installation**: Includes `install.sh` to deploy the live environment onto a pre-partitioned drive after booting.
+* **CI & Automation Ready**: Supports non-interactive builds via `AUTO_CLEAN=1` (or `AUTO_CLEAN=0` to reuse existing stages).
 
-## 核心特性
+## Build Steps
 
-* **模块化分层构建**：按 `prep` → `base` → `dev` → `xorg` → `gui` → `boot` 分层打包，便于单独修改、复用与调试各个模块，无需每次从头全量编译。
-* **多发行版与多桌面支持**：默认构建 Debian Bookworm（自带 XFCE 和 MATE 桌面），支持通过环境变量自定义目标系统版本及桌面环境（支持 `mate`、`kde`、`xfce`、`lxqt`、`lxde`、`cinnamon`）。
-* **原生数据持久化（Persistence）**：支持将 Live 环境下的系统修改与用户数据自动保存到指定分区，重启不丢失。
-* **开箱即用的 Live 体验**：预配置 `NetworkManager` 网络管理、Wi-Fi/DHCP 工具链、桌面指示器插件、GVFS 挂载以及块设备自动挂载规则。
-* **支持安装到硬盘**：Live 系统启动后，可直接运行内置的 `install.sh` 将系统部署到本地硬盘。
-
----
-
-## 构建步骤
-
-在 Debian 或 Ubuntu 宿主机上按顺序执行以下模块构建命令：
+Run the build stages in order on a Debian or Ubuntu host:
 
 ```bash
-# 1. 安装构建所需的依赖工具包
+# 1. Install host build dependencies
 sudo ./build.sh prep
 
-# 2. 构建基础系统模块
+# 2. Build the base system layer (001-base)
 sudo ./build.sh base
 
-# 3. 构建开发工具模块
-sudo ./build.sh dev
-
-# 4. 构建图形显示服务基础模块（Xorg）
+# 3. Build the Xorg display layer (002-xorg)
 sudo ./build.sh xorg
 
-# 5. 构建桌面环境模块
+# 4. Build the desktop environment layer (003-gui)
 sudo ./build.sh gui
 
-# 6. 打包生成支持 UEFI 与 Legacy 双引导的最终 ISO
+# 5. [Optional] Build the developer toolchain layer (004-devtools)
+sudo ./build.sh dev
+
+# 6. Generate hybrid UEFI/Legacy ISO
 sudo ./build.sh boot
 ```
 
-### 构建产物
+Or run the entire pipeline in one command:
 
-默认情况下，构建完成后将在 `target/` 目录下生成最终的混合引导 ISO 镜像：
+```bash
+sudo ./build.sh all
+```
+
+### Build Output
+
+By default, the final hybrid ISO image is generated under `target/`:
 
 ```text
 target/debian-bookworm-modular.iso
 ```
 
----
+## Customization Options
 
-## 自定义构建选项
+### Target Different Releases
 
-### 构建其他系统版本
-
-通过向 `build.sh` 传递 `TARGET_VERSION` 环境变量，可以切换目标发行版版本（例如 Ubuntu 22.04 `jammy`）：
+Set `TARGET_VERSION` to build for another Debian or Ubuntu release (e.g., Ubuntu 22.04 `jammy`):
 
 ```bash
-sudo TARGET_VERSION=jammy ./build.sh base
+sudo TARGET_VERSION=jammy ./build.sh all
 ```
 
-### 自定义桌面环境
+### Select Desktop Environments
 
-默认包含 `xfce` 和 `mate`。如需指定其他桌面组合，可使用 `GUI_DESKTOPS` 环境变量（支持 `mate`、`kde`、`xfce`、`lxqt`、`lxde`、`cinnamon`）：
+`mate` and `xfce` are included by default. Use `GUI_DESKTOPS` to choose any combination of `mate`, `xfce`, `lxqt`, `kde`, `lxde`, and `cinnamon`:
 
 ```bash
-sudo TARGET_VERSION=jammy GUI_DESKTOPS="mate lxqt" ./build.sh base
+sudo TARGET_VERSION=jammy GUI_DESKTOPS="mate lxqt" ./build.sh all
 ```
 
----
+### Build Variants (Desktop-Only or Minimal CLI)
 
-## 安装到硬盘
+Because later layers are modular, you can easily omit optional stages:
 
-通过光盘或 U 盘启动进入 Live 系统后，提前规划并格式化好目标硬盘分区，随后执行以下命令即可将系统安装到硬盘：
+* **Desktop-only build (skip `dev`)**: Run `prep` → `base` → `xorg` → `gui` → `boot`.
+* **Minimal CLI / rescue build (skip `xorg`, `gui`, and `dev`)**: Run `prep` → `base` → `boot`.
+
+### Non-Interactive Mode
+
+Set `AUTO_CLEAN=1` to automatically clean previous stage directories without prompting, or `AUTO_CLEAN=0` to reuse them:
+
+```bash
+sudo AUTO_CLEAN=1 ./build.sh all
+```
+
+## Installing to Hard Drive
+
+After booting into the Live environment from USB or CD/DVD, prepare and format your target partitions, then run:
 
 ```bash
 sudo ./install.sh
 ```
 
----
+## Persistence Configuration
 
-## 系统数据持久化（Persistence）
+The Live system automatically searches for a partition labeled `ldata` to store persistent system modifications and user data.
 
-Live 系统默认会自动检索卷标（Label）为 `ldata` 的硬盘分区，并将运行期间产生的更改保存在该分区中。
+Example `persistence.conf` at the root of the `ldata` partition:
 
-分区根目录下的 `persistence.conf` 配置示例：
-
-```conf
+```text
 /   union,source=_debian/changes
 ```
 
----
+## Disclaimer & License
 
-## 免责与开源协议声明
-
-* **非官方构建说明**：本脚本生成的 ISO 镜像为个人/社区定制的非官方构建版本，与 Debian、Ubuntu 或各上游桌面环境官方项目无从属或背书关系。
-* **开源协议**：本仓库中的构建脚本与配置文件采用 [MIT License](LICENSE) 开源；生成的 ISO 镜像内部所包含的各软件包仍分别受其各自上游开源协议约束。
+* **Unofficial Build**: Generated ISOs are independent, unofficial custom builds and are not affiliated with or endorsed by Debian, Ubuntu, or upstream desktop projects.
+* **License**: See the [LICENSE](LICENSE) file in this repository for terms covering the build scripts and configuration files (MIT License); individual packages inside the generated image remain governed by their respective upstream licenses.
