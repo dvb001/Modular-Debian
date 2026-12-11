@@ -145,7 +145,7 @@ step_prep() {
     apt-get update
     apt-get install -y --no-install-recommends \
         debootstrap squashfs-tools initramfs-tools fuse-overlayfs \
-        isolinux dosfstools syslinux-utils xorriso rsync \
+        isolinux syslinux-common dosfstools syslinux-utils xorriso rsync \
         grub-pc-bin grub-efi-amd64-bin
 }
 
@@ -445,7 +445,14 @@ EOF
 
 make_iso_boot() {
     cp /usr/lib/ISOLINUX/isolinux.bin "$ISO_DIR/isolinux/"
-    cp /usr/lib/syslinux/modules/bios/*.c32 "$ISO_DIR/isolinux/"
+    if [ -d /usr/lib/syslinux/modules/bios ]; then
+        cp /usr/lib/syslinux/modules/bios/*.c32 "$ISO_DIR/isolinux/"
+    elif [ -d /usr/lib/syslinux ]; then
+        cp /usr/lib/syslinux/*.c32 "$ISO_DIR/isolinux/"
+    else
+        echo "[-] Error: syslinux bios modules not found. Please install 'syslinux-common'."
+        exit 1
+    fi
 
     cat <<EOF > "$ISO_DIR/isolinux/isolinux.cfg"
 UI menu.c32
