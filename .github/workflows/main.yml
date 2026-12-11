@@ -91,6 +91,20 @@ jobs:
           path: iso_output/
           retention-days: 7
 
+      - name: Rename ISO with release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG_NAME="${GITHUB_REF#refs/tags/}"
+          # 如果不想带开头的 v，可取消下面这行注释：
+          # TAG_NAME="${TAG_NAME#v}"
+
+          for iso in target/*.iso; do
+            [ -f "$iso" ] || continue
+            base="${iso%.iso}"
+            mv -v "$iso" "${base}-${TAG_NAME}.iso"
+          done
+
       # 步骤：上传文件到 GitHub Release
       - name: Release and Upload ISO
         uses: softprops/action-gh-release@v2
