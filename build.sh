@@ -3,9 +3,9 @@
 # Modular Debian & Ubuntu Live System Build Script
 # Module structure:
 #   - 001-base.squashfs      : Base system + core kernel + live user
-#   - 002-devtools.squashfs  : Python / Go / Rust / C++ toolchain
-#   - 003-xorg.squashfs      : Xorg display server / LightDM / base desktop apps
-#   - 004-gui.squashfs       : Selected desktop environments (Mate, Xfce, etc.)
+#   - 002-xorg.squashfs      : Xorg display server / LightDM / base desktop apps
+#   - 003-gui.squashfs       : Selected desktop environments (Mate, Xfce, etc.)
+#   - 004-devtools.squashfs  : [Optional] Python / Go / Rust / C++ toolchain
 # ==========================================================
 
 set -euo pipefail
@@ -45,25 +45,25 @@ esac
 
 WORK_DIR="$PWD/target"
 BASE_ROOT="$WORK_DIR/001-base"
-DEV_ROOT="$WORK_DIR/002-dev"
-XORG_ROOT="$WORK_DIR/003-xorg"
-GUI_ROOT="$WORK_DIR/004-gui"
+XORG_ROOT="$WORK_DIR/002-xorg"
+GUI_ROOT="$WORK_DIR/003-gui"
+DEV_ROOT="$WORK_DIR/004-dev"
 OTHER_ROOT="$WORK_DIR/005-other"
 
 BASE_CHROOT="$BASE_ROOT/chroot"
-DEV_CHROOT="$DEV_ROOT/chroot"
 XORG_CHROOT="$XORG_ROOT/chroot"
 GUI_CHROOT="$GUI_ROOT/chroot"
+DEV_CHROOT="$DEV_ROOT/chroot"
 OTHER_CHROOT="$OTHER_ROOT/chroot"
 
-DEV_STAGE="$DEV_ROOT/stage"
 XORG_STAGE="$XORG_ROOT/stage"
 GUI_STAGE="$GUI_ROOT/stage"
+DEV_STAGE="$DEV_ROOT/stage"
 OTHER_STAGE="$OTHER_ROOT/stage"
 
-DEV_WORK="$DEV_ROOT/work"
 XORG_WORK="$XORG_ROOT/work"
 GUI_WORK="$GUI_ROOT/work"
+DEV_WORK="$DEV_ROOT/work"
 OTHER_WORK="$OTHER_ROOT/work"
 
 ISO_DIR="$WORK_DIR/iso"
@@ -92,9 +92,9 @@ umount_chroot() {
 }
 
 cleanup_all_mounts() {
+    umount_chroot "$DEV_CHROOT"
     umount_chroot "$GUI_CHROOT"
     umount_chroot "$XORG_CHROOT"
-    umount_chroot "$DEV_CHROOT"
     umount_chroot "$BASE_CHROOT"
     if mountpoint -q /tmp/efi_install; then
         umount -lf /tmp/efi_install 2>/dev/null || true
@@ -209,16 +209,144 @@ EOF
     echo "[+] 001-base build complete!"
 }
 
+step_xorg() {
+    echo "[+] Step 2/5: Building the Xorg base desktop module (002-xorg)..."
+
+    umount_chroot "$XORG_CHROOT"
+    prompt_clean_stage "xorg" "$XORG_ROOT"
+    mkdir -p "$XORG_CHROOT" "$XORG_STAGE" "$XORG_WORK"
+
+    $MOUNT_OVERLAY_CMD \
+        -o lowerdir="$BASE_CHROOT",upperdir="$XORG_STAGE",workdir="$XORG_WORK" \
+        "$XORG_CHROOT"
+    mount_chroot "$XORG_CHROOT"
+
+    echo "[*] Installing Xorg and shared desktop utilities..."
+    chroot "$XORG_CHROOT" /bin/bash -c "
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update && \
+        apt-get install -y --no-install-recommends \
+            lightdm lightdm-gtk-greeter \
+            xserver-xorg xserver-xorg-core \
+            xinit x11-xserver-utils im-config \
+            libnotify-bin desktop-base \
+            fcitx5 fcitx5-config-qt fcitx5-chinese-addons \
+            fcitx5-frontend-qt5 fcitx-frontend-gtk3 \
+            engrampa gnome-terminal \
+            font-viewer libwebkit2gtk-4.1-0 \
+            gvfs-backends gvfs-fuse caja \
+            pulseaudio pavucontrol \
+            $XORG_PKG \
+            gparted mesa-utils network-manager-gnome && \
+        apt-get clean
+    "
+
+    if [ "$TARGET_OS" = "ubuntu" ]; then
+        chroot "$XORG_CHROOT" /bin/bash -c '
+            mkdir -p /etc/NetworkManager/conf.d
+            cat << '\''EOF'\'' > /etc/NetworkManager/conf.d/10-globally-managed-devices.conf
+[keyfile]
+unmanaged-devices=none
+EOF
+            systemctl enable NetworkManager
+        '
+    fi
+
+    clean_chroot_cache "$XORG_CHROOT"
+    umount_chroot "$XORG_CHROOT"
+    cp_initramfs "$XORG_STAGE"
+
+    echo "[*] Packaging 002-xorg.squashfs..."
+    rm -f "$ISO_DIR/live/002-xorg.squashfs"
+    mksquashfs "$XORG_STAGE" "$ISO_DIR/live/002-xorg.squashfs" -comp xz -processors "$(nproc)"
+    echo "[+] 002-xorg incremental module build complete!"
+}
+
+step_gui() {
+    if [ $# -eq 0 ]; then
+        set -- mate
+    fi
+
+    local pkg_list=""
+    local desktop_desc=""
+
+    for desktop_type in "$@"; do
+        case "$desktop_type" in
+            mate)
+                pkg_list="$pkg_list mate-desktop-environment-core eom mate-applets mate-indicator-applet mate-applet-brisk-menu ayatana-indicator-application"
+                ;;
+            xfce)
+                pkg_list="$pkg_list xfce4 xfce4-goodies"
+                ;;
+            lxqt)
+                pkg_list="$pkg_list lxqt lxqt-themes breeze-gtk-theme breeze-icon-theme"
+                ;;
+            kde)
+                pkg_list="$pkg_list kde-plasma-desktop"
+                ;;
+            lxde)
+                pkg_list="$pkg_list lxde"
+                ;;
+            cinnamon)
+                pkg_list="$pkg_list cinnamon cinnamon-control-center"
+                ;;
+            *)
+                echo "[-] Error: Unknown desktop type '$desktop_type' (supported: mate, xfce, lxqt, kde, lxde, cinnamon)"
+                return 1
+                ;;
+        esac
+        desktop_desc="${desktop_desc} ${desktop_type}"
+    done
+
+    local module_name="003-gui.squashfs"
+
+    echo "[+] Step 3/5: Building the unified GUI desktop module (${desktop_desc# })..."
+    echo "[*] Package list:$pkg_list"
+
+    umount_chroot "$GUI_CHROOT"
+    prompt_clean_stage "gui" "$GUI_ROOT"
+    mkdir -p "$GUI_CHROOT" "$GUI_STAGE" "$GUI_WORK"
+
+    local lower_dirs="$BASE_CHROOT"
+    [ -d "$XORG_STAGE" ] && lower_dirs="$XORG_STAGE:$BASE_CHROOT"
+
+    $MOUNT_OVERLAY_CMD \
+        -o lowerdir="$lower_dirs",upperdir="$GUI_STAGE",workdir="$GUI_WORK" \
+        "$GUI_CHROOT"
+    mount_chroot "$GUI_CHROOT"
+
+    echo "[*] Installing desktop packages in GUI Chroot..."
+    chroot "$GUI_CHROOT" /bin/bash -c "
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update && \
+        apt-get install -y --no-install-recommends $pkg_list && \
+        apt-get clean
+    "
+
+    clean_chroot_cache "$GUI_CHROOT"
+    umount_chroot "$GUI_CHROOT"
+
+    echo "[*] Packaging $module_name..."
+    rm -f "$ISO_DIR/live/$module_name"
+    mksquashfs "$GUI_STAGE" "$ISO_DIR/live/$module_name" -comp xz -processors "$(nproc)"
+    echo "[+] Unified GUI module ($module_name) build complete!"
+}
+
 step_dev() {
-    echo "[+] Step 2/5: Building the DevTools incremental module (002-devtools)..."
+    echo "[+] Step 4/5: Building the optional DevTools incremental module (004-devtools)..."
 
     umount_chroot "$DEV_CHROOT"
     prompt_clean_stage "dev" "$DEV_ROOT"
     mkdir -p "$DEV_CHROOT" "$DEV_STAGE" "$DEV_WORK"
 
-    echo "[*] Mounting overlay system..."
+    # Stack on top of all existing lower layers (gui -> xorg -> base) to prevent duplicate packages
+    local lower_dirs="$BASE_CHROOT"
+    [ -d "$XORG_STAGE" ] && lower_dirs="$XORG_STAGE:$lower_dirs"
+    [ -d "$GUI_STAGE" ]  && lower_dirs="$GUI_STAGE:$lower_dirs"
+
+    echo "[*] Mounting overlay system (lowerdir=$lower_dirs)..."
     $MOUNT_OVERLAY_CMD \
-        -o lowerdir="$BASE_CHROOT",upperdir="$DEV_STAGE",workdir="$DEV_WORK" \
+        -o lowerdir="$lower_dirs",upperdir="$DEV_STAGE",workdir="$DEV_WORK" \
         "$DEV_CHROOT"
     mount_chroot "$DEV_CHROOT"
 
@@ -273,136 +401,10 @@ step_dev() {
     clean_chroot_cache "$DEV_CHROOT"
     umount_chroot "$DEV_CHROOT"
 
-    echo "[*] Packaging 002-devtools.squashfs..."
-    rm -f "$ISO_DIR/live/002-devtools.squashfs"
-    mksquashfs "$DEV_STAGE" "$ISO_DIR/live/002-devtools.squashfs" -comp xz -processors "$(nproc)"
-    echo "[+] 002-devtools incremental module build complete!"
-}
-
-step_xorg() {
-    echo "[+] Step 3/5: Building the Xorg base desktop module (003-xorg)..."
-
-    umount_chroot "$XORG_CHROOT"
-    prompt_clean_stage "xorg" "$XORG_ROOT"
-    mkdir -p "$XORG_CHROOT" "$XORG_STAGE" "$XORG_WORK"
-
-    local lower_dirs="$BASE_CHROOT"
-    [ -d "$DEV_STAGE" ] && lower_dirs="$DEV_STAGE:$BASE_CHROOT"
-
-    $MOUNT_OVERLAY_CMD \
-        -o lowerdir="$lower_dirs",upperdir="$XORG_STAGE",workdir="$XORG_WORK" \
-        "$XORG_CHROOT"
-    mount_chroot "$XORG_CHROOT"
-
-    echo "[*] Installing Xorg and shared desktop utilities..."
-    chroot "$XORG_CHROOT" /bin/bash -c "
-        export DEBIAN_FRONTEND=noninteractive
-        apt-get update && \
-        apt-get install -y --no-install-recommends \
-            lightdm lightdm-gtk-greeter \
-            xserver-xorg xserver-xorg-core \
-            xinit x11-xserver-utils im-config \
-            libnotify-bin desktop-base \
-            fcitx5 fcitx5-config-qt fcitx5-chinese-addons \
-            fcitx5-frontend-qt5 fcitx-frontend-gtk3 \
-            engrampa gnome-terminal \
-            font-viewer libwebkit2gtk-4.1-0 \
-            gvfs-backends gvfs-fuse caja \
-            pulseaudio pavucontrol \
-            $XORG_PKG \
-            gparted mesa-utils network-manager-gnome && \
-        apt-get clean
-    "
-
-    if [ "$TARGET_OS" = "ubuntu" ]; then
-        chroot "$XORG_CHROOT" /bin/bash -c '
-            mkdir -p /etc/NetworkManager/conf.d
-            cat << '\''EOF'\'' > /etc/NetworkManager/conf.d/10-globally-managed-devices.conf
-[keyfile]
-unmanaged-devices=none
-EOF
-            systemctl enable NetworkManager
-        '
-    fi
-
-    clean_chroot_cache "$XORG_CHROOT"
-    umount_chroot "$XORG_CHROOT"
-    cp_initramfs "$XORG_STAGE"
-
-    echo "[*] Packaging 003-xorg.squashfs..."
-    rm -f "$ISO_DIR/live/003-xorg.squashfs"
-    mksquashfs "$XORG_STAGE" "$ISO_DIR/live/003-xorg.squashfs" -comp xz -processors "$(nproc)"
-    echo "[+] 003-xorg incremental module build complete!"
-}
-
-step_gui() {
-    if [ $# -eq 0 ]; then
-        set -- mate
-    fi
-
-    local pkg_list=""
-    local desktop_desc=""
-
-    for desktop_type in "$@"; do
-        case "$desktop_type" in
-            mate)
-                pkg_list="$pkg_list mate-desktop-environment-core eom mate-applets mate-indicator-applet mate-applet-brisk-menu ayatana-indicator-application"
-                ;;
-            xfce)
-                pkg_list="$pkg_list xfce4 xfce4-goodies"
-                ;;
-            lxqt)
-                pkg_list="$pkg_list lxqt lxqt-themes breeze-gtk-theme breeze-icon-theme"
-                ;;
-            kde)
-                pkg_list="$pkg_list kde-plasma-desktop"
-                ;;
-            lxde)
-                pkg_list="$pkg_list lxde"
-                ;;
-            cinnamon)
-                pkg_list="$pkg_list cinnamon cinnamon-control-center"
-                ;;
-            *)
-                echo "[-] Error: Unknown desktop type '$desktop_type' (supported: mate, xfce, lxqt, kde, lxde, cinnamon)"
-                return 1
-                ;;
-        esac
-        desktop_desc="${desktop_desc} ${desktop_type}"
-    done
-
-    local module_name="004-gui.squashfs"
-
-    echo "[+] Step 4/5: Building the unified GUI desktop module (${desktop_desc# })..."
-    echo "[*] Package list:$pkg_list"
-
-    umount_chroot "$GUI_CHROOT"
-    prompt_clean_stage "gui" "$GUI_ROOT"
-    mkdir -p "$GUI_CHROOT" "$GUI_STAGE" "$GUI_WORK"
-
-    local lower_dirs="$XORG_STAGE:$BASE_CHROOT"
-    [ -d "$DEV_STAGE" ] && lower_dirs="$XORG_STAGE:$DEV_STAGE:$BASE_CHROOT"
-
-    $MOUNT_OVERLAY_CMD \
-        -o lowerdir="$lower_dirs",upperdir="$GUI_STAGE",workdir="$GUI_WORK" \
-        "$GUI_CHROOT"
-    mount_chroot "$GUI_CHROOT"
-
-    echo "[*] Installing desktop packages in GUI Chroot..."
-    chroot "$GUI_CHROOT" /bin/bash -c "
-        export DEBIAN_FRONTEND=noninteractive
-        apt-get update && \
-        apt-get install -y --no-install-recommends $pkg_list && \
-        apt-get clean
-    "
-
-    clean_chroot_cache "$GUI_CHROOT"
-    umount_chroot "$GUI_CHROOT"
-
-    echo "[*] Packaging $module_name..."
-    rm -f "$ISO_DIR/live/$module_name"
-    mksquashfs "$GUI_STAGE" "$ISO_DIR/live/$module_name" -comp xz -processors "$(nproc)"
-    echo "[+] Unified GUI module ($module_name) build complete!"
+    echo "[*] Packaging 004-devtools.squashfs..."
+    rm -f "$ISO_DIR/live/004-devtools.squashfs"
+    mksquashfs "$DEV_STAGE" "$ISO_DIR/live/004-devtools.squashfs" -comp xz -processors "$(nproc)"
+    echo "[+] 004-devtools incremental module build complete!"
 }
 
 make_uefi_boot() {
@@ -506,9 +508,6 @@ case "${1:-}" in
     base)
         step_base
         ;;
-    dev)
-        step_dev
-        ;;
     xorg)
         step_xorg
         ;;
@@ -516,20 +515,23 @@ case "${1:-}" in
         # shellcheck disable=SC2086
         step_gui $SET_DESKTOPS
         ;;
+    dev)
+        step_dev
+        ;;
     boot)
         step_boot
         ;;
     all)
         step_prep
         step_base
-        step_dev
         step_xorg
         # shellcheck disable=SC2086
         step_gui $SET_DESKTOPS
+        step_dev
         step_boot
         ;;
     *)
-        echo "Usage: $0 {prep|base|dev|xorg|gui|boot|all}"
+        echo "Usage: $0 {prep|base|xorg|gui|dev|boot|all}"
         exit 1
         ;;
 esac
